@@ -1,11 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   Auto Scaling Group and CPU-based scaling policies for the web tier.
-  Uses CloudWatch Alarm + Simple Scaling (not Target Tracking) because the
-  requirement is phrased as an explicit trigger threshold ("scale-out when
-  average CPU exceeds 30%"), and because it makes the actual mechanism
-  (an alarm firing) visible during the live demo rather than hidden inside
-  a managed policy.
+  Uses CloudWatch Alarm + Simple Scaling (not Target Tracking) 
 
 Parameters:
   PrivateSubnet1Id:
@@ -36,10 +32,6 @@ Resources:
         Version: !Ref LaunchTemplateVersion
       TargetGroupARNs:
         - !Ref TargetGroupArn
-      # ELB health checks (not just EC2 status checks) so an instance that
-      # boots but fails ALB health checks (e.g. Apache didn't start) gets
-      # replaced automatically instead of silently staying "healthy" at the
-      # EC2 level while serving nothing.
       HealthCheckType: ELB
       HealthCheckGracePeriod: 90
       Tags:
@@ -47,9 +39,7 @@ Resources:
           Value: !Sub '${AWS::StackName}-web'
           PropagateAtLaunch: true
 
-  # -----------------------------------------------------------------------
   # Scale-out: average CPU > 30% for 3 consecutive 60s periods.
-  # -----------------------------------------------------------------------
 
   ScaleOutAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -75,23 +65,8 @@ Resources:
       PolicyType: SimpleScaling
       AdjustmentType: ChangeInCapacity
       ScalingAdjustment: 1
-      # Cooldown blocks further scaling activity for 5 minutes after this
-      # policy fires, giving the new instance's CPU metrics time to reflect
-      # in the group average before another decision is made.
       Cooldown: '300'
 
-  # -----------------------------------------------------------------------
-  # Scale-in: average CPU < 20% for 3 consecutive 60s periods.
-  #
-  # Deliberately NOT the mirror of the scale-out threshold (30%). Using the
-  # same value for both directions creates flapping: adding an instance at
-  # 31% CPU immediately drops the average below 31%, which would trigger an
-  # immediate scale-in, which re-concentrates load and pushes CPU back over
-  # 30%, repeating indefinitely. The 20/30 gap creates a dead zone where the
-  # ASG holds capacity steady, and is combined with sustained-breach
-  # (3 periods) and a cooldown, per AWS's standard guidance for avoiding
-  # scaling policy oscillation.
-  # -----------------------------------------------------------------------
 
   ScaleInAlarm:
     Type: AWS::CloudWatch::Alarm

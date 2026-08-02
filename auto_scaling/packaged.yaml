@@ -1,19 +1,17 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: "Root stack for the auto-scaling web tier lab. Wires together the network,\
-  \ ALB, compute, and scaling nested stacks. Deployed via `scripts/deploy.sh`, which\
-  \ runs `aws cloudformation package` to rewrite the local TemplateURL paths below\
-  \ into S3 URLs before `aws cloudformation deploy`.\n"
+  \ ALB, compute, and scaling nested stacks. Deployed via `scripts/deploy.sh`"
 Resources:
   NetworkStack:
     Type: AWS::CloudFormation::Stack
     Properties:
-      TemplateURL: 
+      TemplateURL:
         https://s3.us-east-1.amazonaws.com/arnold-bucket-test/f48ead8fe1efd3c3845c10f9b2d5cd8c.template
   AlbStack:
     Type: AWS::CloudFormation::Stack
     Properties:
-      TemplateURL: 
-        https://s3.us-east-1.amazonaws.com/arnold-bucket-test/54233cd560501e054018962973cc1397.template
+      TemplateURL:
+        https://s3.us-east-1.amazonaws.com/arnold-bucket-test/3692dbbe3bb8ffebe8857e8f42e82b11.template
       Parameters:
         VpcId:
           Fn::GetAtt:
@@ -30,7 +28,7 @@ Resources:
   ComputeStack:
     Type: AWS::CloudFormation::Stack
     Properties:
-      TemplateURL: 
+      TemplateURL:
         https://s3.us-east-1.amazonaws.com/arnold-bucket-test/3e5b6c949303c3391ad648b537fc3b65.template
       Parameters:
         VpcId:
@@ -44,7 +42,7 @@ Resources:
   ScalingStack:
     Type: AWS::CloudFormation::Stack
     Properties:
-      TemplateURL: 
+      TemplateURL:
         https://s3.us-east-1.amazonaws.com/arnold-bucket-test/04ea3cd65c11c9435eeac87d55e16662.template
       Parameters:
         PrivateSubnet1Id:

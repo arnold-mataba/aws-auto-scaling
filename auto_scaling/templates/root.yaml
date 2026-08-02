@@ -1,9 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   Root stack for the auto-scaling web tier lab. Wires together the network,
-  ALB, compute, and scaling nested stacks. Deployed via `scripts/deploy.sh`,
-  which runs `aws cloudformation package` to rewrite the local TemplateURL
-  paths below into S3 URLs before `aws cloudformation deploy`.
+  ALB, compute, and scaling nested stacks. 
 
 Resources:
 

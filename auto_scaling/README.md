@@ -1,8 +1,7 @@
 # Auto-Scaling Web Tier
 
-A highly available, cost-conscious, auto-scaling web tier: Application Load
-Balancer + EC2 Auto Scaling Group, private compute, public single endpoint,
-all defined as CloudFormation nested stacks.
+ALB + EC2 Auto Scaling web tier, private compute, single public endpoint,
+defined as CloudFormation nested stacks.
 
 ## Architecture
 
@@ -183,81 +182,113 @@ push for the *root* stack shape — just be aware it won't pick up edits to
 the nested child templates on its own; those still need a fresh `package`
 run to regenerate `packaged.yaml` first.
 
-## Deploying
+## Running the demo: deploy → demonstrate → tear down
 
-Prerequisites: an AWS account/credentials with permission to create the
-resources below, and an S3 bucket to hold packaged nested templates
-(one-time bootstrap, not part of the stack itself — the root stack can't
-create a bucket and reference an object inside it in the same deploy).
+Set these once per session (adjust to your setup):
 
-Run these three commands directly, in order, from the repo root (adjust
-`--profile`/`--region` to your setup):
+```bash
+PROFILE=arnold
+REGION=us-east-1
+BUCKET=arnold-bucket-test
+STACK=web-tier-autoscaling
+```
+
+### 1. Deploy
 
 ```bash
 aws cloudformation package \
   --template-file templates/root.yaml \
-  --s3-bucket <your-artifacts-bucket-name> \
+  --s3-bucket "$BUCKET" \
   --output-template-file packaged.yaml \
-  --region us-east-1 \
-  --profile <your-profile>
-```
+  --region "$REGION" --profile "$PROFILE"
 
-```bash
 aws cloudformation deploy \
   --template-file packaged.yaml \
-  --stack-name web-tier-autoscaling \
+  --stack-name "$STACK" \
   --capabilities CAPABILITY_NAMED_IAM \
-  --region us-east-1 \
-  --profile <your-profile>
+  --region "$REGION" --profile "$PROFILE"
 ```
 
+`packaged.yaml` is a generated build artifact (not hand-edited or committed)
+— re-run `package` any time a template under `templates/` changes, before
+re-running `deploy`.
+
+Capture the outputs into variables so the rest of this runbook doesn't rely
+on hardcoded, run-specific resource names:
+
 ```bash
-aws cloudformation describe-stacks \
-  --stack-name web-tier-autoscaling \
-  --region us-east-1 \
-  --profile <your-profile> \
-  --query "Stacks[0].Outputs" \
+ALB_DNS=$(aws cloudformation describe-stacks --stack-name "$STACK" \
+  --region "$REGION" --profile "$PROFILE" \
+  --query "Stacks[0].Outputs[?OutputKey=='AlbDnsName'].OutputValue" --output text)
+
+ASG_NAME=$(aws cloudformation describe-stacks --stack-name "$STACK" \
+  --region "$REGION" --profile "$PROFILE" \
+  --query "Stacks[0].Outputs[?OutputKey=='AutoScalingGroupName'].OutputValue" --output text)
+
+echo "$ALB_DNS" "$ASG_NAME"
+```
+
+### 2. Demonstrate
+
+**Access via the single public endpoint:**
+```bash
+curl "http://$ALB_DNS"
+```
+
+**Requests served by different instances / round-robin** (only one ID until
+scale-out, below):
+```bash
+for i in $(seq 1 10); do curl -s "http://$ALB_DNS" | grep instance; done
+```
+
+**Trigger scale-out** — SSM onto an existing instance (no SSH) and stress its CPU:
+```bash
+INSTANCE_ID=$(aws autoscaling describe-auto-scaling-groups \
+  --auto-scaling-group-names "$ASG_NAME" --region "$REGION" --profile "$PROFILE" \
+  --query "AutoScalingGroups[0].Instances[0].InstanceId" --output text)
+
+aws ssm start-session --target "$INSTANCE_ID" --region "$REGION" --profile "$PROFILE"
+# inside the session:
+stress --cpu 2 --timeout 400
+```
+
+**Watch it happen**, from a second terminal:
+```bash
+# Alarm state (INSUFFICIENT_DATA -> OK -> ALARM)
+aws cloudwatch describe-alarms --region "$REGION" --profile "$PROFILE" \
+  --query "MetricAlarms[?Dimensions[?Value=='$ASG_NAME']].[AlarmName,StateValue,StateReason]" \
+  --output table
+
+# Scaling activity (the actual launch)
+aws autoscaling describe-scaling-activities \
+  --auto-scaling-group-name "$ASG_NAME" --region "$REGION" --profile "$PROFILE" \
+  --max-items 5 --output table
+
+# Current instances (new one should turn InService/Healthy)
+aws autoscaling describe-auto-scaling-groups \
+  --auto-scaling-group-names "$ASG_NAME" --region "$REGION" --profile "$PROFILE" \
+  --query "AutoScalingGroups[0].Instances[].[InstanceId,AvailabilityZone,LifecycleState]" \
   --output table
 ```
 
-The third command prints the stack outputs, including `AlbDnsName` — the
-single public endpoint for the application. `packaged.yaml` is a generated
-build artifact (not something to hand-edit or commit) — re-run the
-`package` command any time you change a template under `templates/`,
-before re-running `deploy`.
+**New instance joining the target group automatically** — re-run the curl
+loop from above; a second instance ID now appears in rotation with no
+manual registration step.
 
-## Validation / live demonstration runbook
+**Scale-in (extra credit)** — once `stress` ends and average CPU stays below
+20% for 3 evaluation periods (plus the 300s cooldown), re-run the instances
+query above; it settles back to one instance.
 
-1. **Access via the single public endpoint**
-   ```bash
-   curl http://<AlbDnsName>
-   ```
+### 3. Tear down
 
-2. **Requests served by different instances**
-   ```bash
-   for i in $(seq 1 10); do curl -s http://<AlbDnsName> | grep instance; done
-   ```
-   With `DesiredCapacity: 1` you'll only see one instance ID until a
-   scale-out event adds more — see next step.
+```bash
+aws cloudformation delete-stack --stack-name "$STACK" --region "$REGION" --profile "$PROFILE"
 
-3. **Trigger a scale-out event with a CPU stress test**, via SSM Session
-   Manager (no SSH needed):
-   ```bash
-   aws ssm start-session --target <instance-id>
-   # inside the session:
-   stress --cpu 2 --timeout 400
-   ```
-   Watch the `ScaleOutAlarm` transition to `ALARM` in the CloudWatch
-   console (Alarms), then the Auto Scaling Group's **Activity** tab show a
-   new launch.
+aws cloudformation describe-stacks --stack-name "$STACK" --region "$REGION" --profile "$PROFILE"
+# expect: "does not exist" once deletion completes
+```
 
-4. **New instances joining the target group automatically**
-   Watch the ALB's target group **Targets** tab — the new instance appears,
-   goes through `initial` → `healthy`, and starts receiving traffic with no
-   manual registration step. Repeat the `curl` loop from step 2 to see the
-   new instance ID show up in rotation.
-
-5. **Scale-in (extra credit)**
-   Once the stress test ends, average CPU drops below 20% and stays there
-   for 3 evaluation periods; watch `ScaleInAlarm` fire and the ASG activity
-   tab show a termination back down toward `DesiredCapacity`.
+Deleting the root stack cascades through every nested stack in
+dependency-safe order (ASG/instances → ALB → security groups/IAM role →
+NAT Gateway/VPC), stopping all hourly charges. Fully reversible — re-running
+step 1 recreates everything identically.
