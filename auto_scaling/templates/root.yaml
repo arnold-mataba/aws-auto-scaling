@@ -1,0 +1,50 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Root stack for the auto-scaling web tier lab. Wires together the network,
+  ALB, compute, and scaling nested stacks. Deployed via `scripts/deploy.sh`,
+  which runs `aws cloudformation package` to rewrite the local TemplateURL
+  paths below into S3 URLs before `aws cloudformation deploy`.
+
+Resources:
+
+  NetworkStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./network.yaml
+
+  AlbStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./alb.yaml
+      Parameters:
+        VpcId: !GetAtt NetworkStack.Outputs.VpcId
+        PublicSubnet1Id: !GetAtt NetworkStack.Outputs.PublicSubnet1Id
+        PublicSubnet2Id: !GetAtt NetworkStack.Outputs.PublicSubnet2Id
+
+  ComputeStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./compute.yaml
+      Parameters:
+        VpcId: !GetAtt NetworkStack.Outputs.VpcId
+        AlbSecurityGroupId: !GetAtt AlbStack.Outputs.AlbSecurityGroupId
+
+  ScalingStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./scaling.yaml
+      Parameters:
+        PrivateSubnet1Id: !GetAtt NetworkStack.Outputs.PrivateSubnet1Id
+        PrivateSubnet2Id: !GetAtt NetworkStack.Outputs.PrivateSubnet2Id
+        TargetGroupArn: !GetAtt AlbStack.Outputs.TargetGroupArn
+        LaunchTemplateId: !GetAtt ComputeStack.Outputs.LaunchTemplateId
+        LaunchTemplateVersion: !GetAtt ComputeStack.Outputs.LaunchTemplateLatestVersionNumber
+
+Outputs:
+  AlbDnsName:
+    Description: Single public endpoint for the application
+    Value: !GetAtt AlbStack.Outputs.AlbDnsName
+  ApplicationUrl:
+    Value: !Sub 'http://${AlbStack.Outputs.AlbDnsName}'
+  AutoScalingGroupName:
+    Value: !GetAtt ScalingStack.Outputs.AutoScalingGroupName

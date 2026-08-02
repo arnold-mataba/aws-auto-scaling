@@ -1,0 +1,84 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: "Root stack for the auto-scaling web tier lab. Wires together the network,\
+  \ ALB, compute, and scaling nested stacks. Deployed via `scripts/deploy.sh`, which\
+  \ runs `aws cloudformation package` to rewrite the local TemplateURL paths below\
+  \ into S3 URLs before `aws cloudformation deploy`.\n"
+Resources:
+  NetworkStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: 
+        https://s3.us-east-1.amazonaws.com/arnold-bucket-test/f48ead8fe1efd3c3845c10f9b2d5cd8c.template
+  AlbStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: 
+        https://s3.us-east-1.amazonaws.com/arnold-bucket-test/54233cd560501e054018962973cc1397.template
+      Parameters:
+        VpcId:
+          Fn::GetAtt:
+          - NetworkStack
+          - Outputs.VpcId
+        PublicSubnet1Id:
+          Fn::GetAtt:
+          - NetworkStack
+          - Outputs.PublicSubnet1Id
+        PublicSubnet2Id:
+          Fn::GetAtt:
+          - NetworkStack
+          - Outputs.PublicSubnet2Id
+  ComputeStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: 
+        https://s3.us-east-1.amazonaws.com/arnold-bucket-test/3e5b6c949303c3391ad648b537fc3b65.template
+      Parameters:
+        VpcId:
+          Fn::GetAtt:
+          - NetworkStack
+          - Outputs.VpcId
+        AlbSecurityGroupId:
+          Fn::GetAtt:
+          - AlbStack
+          - Outputs.AlbSecurityGroupId
+  ScalingStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: 
+        https://s3.us-east-1.amazonaws.com/arnold-bucket-test/04ea3cd65c11c9435eeac87d55e16662.template
+      Parameters:
+        PrivateSubnet1Id:
+          Fn::GetAtt:
+          - NetworkStack
+          - Outputs.PrivateSubnet1Id
+        PrivateSubnet2Id:
+          Fn::GetAtt:
+          - NetworkStack
+          - Outputs.PrivateSubnet2Id
+        TargetGroupArn:
+          Fn::GetAtt:
+          - AlbStack
+          - Outputs.TargetGroupArn
+        LaunchTemplateId:
+          Fn::GetAtt:
+          - ComputeStack
+          - Outputs.LaunchTemplateId
+        LaunchTemplateVersion:
+          Fn::GetAtt:
+          - ComputeStack
+          - Outputs.LaunchTemplateLatestVersionNumber
+Outputs:
+  AlbDnsName:
+    Description: Single public endpoint for the application
+    Value:
+      Fn::GetAtt:
+      - AlbStack
+      - Outputs.AlbDnsName
+  ApplicationUrl:
+    Value:
+      Fn::Sub: http://${AlbStack.Outputs.AlbDnsName}
+  AutoScalingGroupName:
+    Value:
+      Fn::GetAtt:
+      - ScalingStack
+      - Outputs.AutoScalingGroupName

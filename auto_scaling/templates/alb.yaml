@@ -1,0 +1,90 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Internet-facing Application Load Balancer, target group and listener for
+  the auto-scaling web tier. This is the single entry point stakeholders and
+  end users hit - the "single public endpoint" functional requirement.
+
+Parameters:
+  VpcId:
+    Type: String
+  PublicSubnet1Id:
+    Type: String
+  PublicSubnet2Id:
+    Type: String
+
+Resources:
+
+  # Only the ALB security group ever accepts traffic from the open internet.
+  # Everything downstream (the instance SG in compute.yaml) only ever trusts
+  # this security group as a source, never 0.0.0.0/0.
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow inbound HTTP from the internet to the ALB
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-alb-sg'
+
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      # No explicit Name: inside a nested stack, AWS::StackName resolves to
+      # CloudFormation's auto-generated nested-stack name
+      # (<parent-stack-name>-<LogicalId>-<hash>), which is long and
+      # unpredictable - easily blowing past the ALB name's 32-character
+      # limit. Letting CloudFormation generate the name avoids that
+      # entirely; the DNS name is what's actually used downstream anyway
+      # (see Outputs below).
+      Type: application
+      Scheme: internet-facing
+      Subnets:
+        - !Ref PublicSubnet1Id
+        - !Ref PublicSubnet2Id
+      SecurityGroups:
+        - !Ref AlbSecurityGroup
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      # No explicit Name, same reason as LoadBalancer above - Target Group
+      # names share the same 32-character limit.
+      VpcId: !Ref VpcId
+      Port: 80
+      Protocol: HTTP
+      TargetType: instance
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /
+      HealthCheckIntervalSeconds: 15
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      # Explicit, not relied-upon-as-default: the requirement calls out
+      # round-robin distribution by name, so it's set here rather than left
+      # implicit, in case the account/region default ever changes.
+      TargetGroupAttributes:
+        - Key: load_balancing.algorithm.type
+          Value: round_robin
+
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+Outputs:
+  AlbDnsName:
+    Value: !GetAtt LoadBalancer.DNSName
+  AlbSecurityGroupId:
+    Value: !Ref AlbSecurityGroup
+  TargetGroupArn:
+    Value: !Ref TargetGroup
